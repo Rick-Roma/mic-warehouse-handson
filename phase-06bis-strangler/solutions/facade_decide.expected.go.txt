@@ -1,0 +1,28 @@
+// Expected implementations of the routing decision (Phase 06bis).
+// Paste-equivalent for the starter function in mic-integration/facade/main.go.
+
+// ── Part 1: only the article list (GET) is migrated ──────────────────────
+
+func decideUpstream(method, mode string) string {
+	if method != http.MethodGet {
+		return upstreamMonolith // create, update, delete: not migrated yet
+	}
+	if mode == modeWarehouseBC {
+		return upstreamWarehouseBC
+	}
+	return upstreamMonolith // legacy mode, or anything unexpected: fail safe
+}
+
+// ── Part 3: the create migrates too ──────────────────────────────────────
+// (also remove the t.Skip line in TestDecideUpstream_part3CreateCutover)
+
+func decideUpstream(method, mode string) string {
+	migrated := method == http.MethodGet || method == http.MethodPost
+	if !migrated {
+		return upstreamMonolith // update, delete: not migrated yet
+	}
+	if mode == modeWarehouseBC {
+		return upstreamWarehouseBC
+	}
+	return upstreamMonolith // legacy mode is the rollback, for reads and writes alike
+}
