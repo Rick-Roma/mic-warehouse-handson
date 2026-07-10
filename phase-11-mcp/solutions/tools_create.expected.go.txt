@@ -1,0 +1,95 @@
+// Expected implementation of Task 2 (create_article).
+// Full-file replacement for mcp-server/tools_create.go.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// ▸ Task 2 — create_article
+//
+// This tool WRITES to the warehouse. The BC does not treat the agent
+// specially: the request goes through the same auth middleware and the same
+// policy written in Phase 07. It succeeds only because the MCP server's
+// identity (svc-warehouse-agent) is in the article_creators set; look at
+// ../policies/warehouse.rego — that one line is the whole permission.
+
+// CreateArticleInput is the tool's input schema. The BC mints the article id
+// at persistence: the agent never supplies one.
+type CreateArticleInput struct {
+	SKU         string `json:"sku" jsonschema:"required: the stock keeping unit code for the new article, unique in the warehouse"`
+	Name        string `json:"name" jsonschema:"required: the article's display name"`
+	Description string `json:"description,omitempty" jsonschema:"optional free-text description; empty when omitted"`
+	PriceCents  int64  `json:"price_cents" jsonschema:"required: the price as an integer number of cents (1299 means 12.99), never a decimal"`
+	Currency    string `json:"currency,omitempty" jsonschema:"ISO 4217 code; omitted means EUR"`
+}
+
+// CreateArticleOutput is the tool's output schema.
+type CreateArticleOutput struct {
+	Article Article `json:"article" jsonschema:"the persisted article, with the id minted by the BC"`
+}
+
+func registerCreateArticle(s *mcp.Server, bc *BCClient) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "create_article",
+		Description: "Create a NEW article in the warehouse: this is a write with " +
+			"a permanent side effect, not a query. Use it only when the user asks " +
+			"to add an article; to look up existing ones use list_articles. " +
+			"Requires sku, name and price_cents (integer cents); currency defaults " +
+			"to EUR. Returns the persisted article with its id.",
+	}, createArticleHandler(bc))
+}
+
+func createArticleHandler(bc *BCClient) mcp.ToolHandlerFor[CreateArticleInput, CreateArticleOutput] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in CreateArticleInput) (*mcp.CallToolResult, CreateArticleOutput, error) {
+		if strings.TrimSpace(in.SKU) == "" {
+			return nil, CreateArticleOutput{}, errors.New("sku is required: every article needs a stock keeping unit code")
+		}
+		if strings.TrimSpace(in.Name) == "" {
+			return nil, CreateArticleOutput{}, errors.New("name is required: give the article a display name")
+		}
+
+		currency := in.Currency
+		if currency == "" {
+			currency = "EUR"
+		}
+
+		// The BC's CreateArticleRequest shape (Phase 06): no id, the system
+		// of record mints it at persistence.
+		body := map[string]any{
+			"sku":         in.SKU,
+			"name":        in.Name,
+			"description": in.Description,
+			"price_cents": in.PriceCents,
+			"currency":    currency,
+		}
+
+		var article Article
+		err := bc.DoJSON(ctx, http.MethodPost, "/articles", body, &article)
+
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			switch apiErr.Status {
+			case http.StatusForbidden:
+				// A 403 is a decision, not a malfunction: the agent should
+				// explain it to the user, not retry it.
+				return nil, CreateArticleOutput{}, fmt.Errorf(
+					"the BC's authorization policy denied the create for this identity: "+
+						"the article_creators set in the BC's policies/warehouse.rego decides who may create articles (%s)", apiErr.Body)
+			case http.StatusBadRequest:
+				return nil, CreateArticleOutput{}, fmt.Errorf("the BC rejected the article: %s", apiErr.Body)
+			}
+		}
+		if err != nil {
+			return nil, CreateArticleOutput{}, err
+		}
+		return nil, CreateArticleOutput{Article: article}, nil
+	}
+}

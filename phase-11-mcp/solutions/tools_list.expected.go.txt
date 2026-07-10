@@ -1,0 +1,72 @@
+// Expected implementation of Task 1 (list_articles).
+// Full-file replacement for mcp-server/tools_list.go.
+
+package main
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// ▸ Task 1 — list_articles
+//
+// The BC endpoint GET /articles returns EVERY article and takes no filters:
+// fine for a program, hostile for a conversation. This tool shapes the
+// surface: filter and cap HERE, so the agent gets what it asked for and
+// nothing more.
+
+// ListArticlesInput is the tool's input schema.
+type ListArticlesInput struct {
+	Query string `json:"query,omitempty" jsonschema:"case-insensitive text to match against SKU and name; omit it to list every article"`
+	Limit int    `json:"limit,omitempty" jsonschema:"maximum number of articles to return; omitted or 0 means the default of 20"`
+}
+
+// ListArticlesOutput is the tool's output schema.
+type ListArticlesOutput struct {
+	Count    int       `json:"count" jsonschema:"number of articles returned, after filter and limit"`
+	Articles []Article `json:"articles"`
+}
+
+func registerListArticles(s *mcp.Server, bc *BCClient) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "list_articles",
+		Description: "Browse or search the warehouse catalogue. Returns articles " +
+			"with prices and stock levels, filtered by an optional case-insensitive " +
+			"query on SKU and name, capped at limit (default 20). Use this to find " +
+			"articles or answer questions about the catalogue; if you already know " +
+			"an article's id, get_article is cheaper and returns the same shape.",
+	}, listArticlesHandler(bc))
+}
+
+func listArticlesHandler(bc *BCClient) mcp.ToolHandlerFor[ListArticlesInput, ListArticlesOutput] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in ListArticlesInput) (*mcp.CallToolResult, ListArticlesOutput, error) {
+		var all []Article
+		if err := bc.DoJSON(ctx, http.MethodGet, "/articles", nil, &all); err != nil {
+			return nil, ListArticlesOutput{}, err
+		}
+
+		matches := all
+		if query := strings.ToLower(strings.TrimSpace(in.Query)); query != "" {
+			matches = make([]Article, 0, len(all))
+			for _, a := range all {
+				if strings.Contains(strings.ToLower(a.SKU), query) ||
+					strings.Contains(strings.ToLower(a.Name), query) {
+					matches = append(matches, a)
+				}
+			}
+		}
+
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		if len(matches) > limit {
+			matches = matches[:limit]
+		}
+
+		return nil, ListArticlesOutput{Count: len(matches), Articles: matches}, nil
+	}
+}

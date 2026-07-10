@@ -1,0 +1,74 @@
+// Expected implementation of the flex task (adjust_inventory).
+// Full-file replacement for mcp-server/tools_adjust.go.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// ▸ Flex task — adjust_inventory
+//
+// Same pattern a third time, on the inventory endpoint.
+
+// AdjustInventoryInput is the tool's input schema.
+type AdjustInventoryInput struct {
+	ArticleID    string `json:"article_id" jsonschema:"required: the id of the article whose stock changes, as returned by list_articles"`
+	LocationCode string `json:"location_code" jsonschema:"required: the warehouse location, e.g. MAIN"`
+	Delta        int32  `json:"delta" jsonschema:"required: the signed stock change: 10 adds ten units, -5 removes five"`
+	Reason       string `json:"reason" jsonschema:"required: why the stock changes, for the audit trail, e.g. 'damaged goods' or 'recount'"`
+}
+
+// AdjustInventoryOutput is the tool's output schema.
+type AdjustInventoryOutput struct {
+	Article Article `json:"article" jsonschema:"the article after the adjustment, with updated stock levels"`
+}
+
+func registerAdjustInventory(s *mcp.Server, bc *BCClient) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "adjust_inventory",
+		Description: "Change the stock quantity of an existing article at one " +
+			"location: a write with a permanent side effect, not a query. delta is " +
+			"signed (positive adds stock, negative removes it) and reason is kept " +
+			"for the audit trail. Use list_articles first if you do not know the " +
+			"article id. Returns the article with its updated stock levels.",
+	}, adjustInventoryHandler(bc))
+}
+
+func adjustInventoryHandler(bc *BCClient) mcp.ToolHandlerFor[AdjustInventoryInput, AdjustInventoryOutput] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in AdjustInventoryInput) (*mcp.CallToolResult, AdjustInventoryOutput, error) {
+		if strings.TrimSpace(in.ArticleID) == "" {
+			return nil, AdjustInventoryOutput{}, errors.New("article_id is required: use list_articles to find it")
+		}
+		if strings.TrimSpace(in.LocationCode) == "" {
+			return nil, AdjustInventoryOutput{}, errors.New("location_code is required, e.g. MAIN")
+		}
+
+		body := map[string]any{
+			"location_code": in.LocationCode,
+			"delta":         in.Delta,
+			"reason":        in.Reason,
+		}
+
+		var article Article
+		err := bc.DoJSON(ctx, http.MethodPost,
+			"/articles/"+url.PathEscape(in.ArticleID)+"/inventory/adjust", body, &article)
+
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+			return nil, AdjustInventoryOutput{}, fmt.Errorf(
+				"no article with id %q exists; list_articles shows the ids that do", in.ArticleID)
+		}
+		if err != nil {
+			return nil, AdjustInventoryOutput{}, err
+		}
+		return nil, AdjustInventoryOutput{Article: article}, nil
+	}
+}
