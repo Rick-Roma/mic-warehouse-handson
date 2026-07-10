@@ -1,0 +1,32 @@
+// Expected implementation of Task 2 (the consumer-side mapping).
+// Paste-equivalent for mapHermesArticleToMicProjection() in
+// mic-integration/consumer/consumer.php.
+
+function mapHermesArticleToMicProjection(array $record): array
+{
+    $data = $record['data'] ?? [];
+
+    $sku = trim((string)($data['sku'] ?? ''));
+    $name = trim((string)($data['name'] ?? ''));
+
+    return [
+        'code' => $sku,
+        'name' => $name !== '' ? $name : $sku,
+        'description' => (string)($data['description'] ?? ''),
+        'amount_1' => centsToDecimal((int)($data['price_cents'] ?? 0)),
+        'amount_2' => 1,
+        'text_1' => 'WAREHOUSE-BC',
+        'text_2' => 'IVA22',
+        'status' => 'attivo',
+        'payload_json' => json_encode([
+            'projection_kind' => 'warehouse_article',
+            'article_id' => $data['article_id'] ?? null,
+            'currency' => $data['currency'] ?? null,
+            'source_record_id' => $record['id'] ?? null,
+            'source_record_type' => $record['type'] ?? null,
+            'source' => $record['source'] ?? null,
+            'source_subject' => $record['subject'] ?? null,
+            'source_time' => $record['time'] ?? null,
+        ], JSON_UNESCAPED_SLASHES),
+    ];
+}
