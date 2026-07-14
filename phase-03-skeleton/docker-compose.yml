@@ -1,6 +1,11 @@
 services:
+  # Legacy MIC monolith (PHP). Kept alongside the new Go service so the
+  # Strangler Fig can run both at once against the same MySQL. Built from
+  # Dockerfile.php (the Go service uses the default Dockerfile).
   mic-app:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.php
     container_name: mic-app
     ports:
       - "8088:80"
@@ -15,6 +20,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # New Go Warehouse BC service (domain-only in CP3, GET /health).
+  warehouse-app:
+    build: .
+    container_name: warehouse-app
+    ports:
+      - "8081:8081"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Legacy MIC database, preloaded with schema + seed on first boot.
+  # main.go does NOT connect to it in CP3 (the Go service is domain-only). It is
+  # here deliberately so CP4's dual-write decorator has the legacy
+  # `business_data` target ready in the same MySQL, with no extra setup — this
+  # is why the database/ copy ships with the skeleton.
   mysql:
     image: mysql:8.0
     container_name: mic-mysql
@@ -35,6 +56,8 @@ services:
       retries: 30
     restart: unless-stopped
 
+  # Optional DB browser for inspecting the legacy `mic` schema (and, from CP4,
+  # the dual-write). Not required by the Go service; served on :8082.
   adminer:
     image: adminer:latest
     container_name: mic-adminer
@@ -47,6 +70,17 @@ services:
       mysql:
         condition: service_healthy
     restart: unless-stopped
+
+  # `docker compose run --rm test` runs the invariant tests inside the build
+  # stage (which already has the Go toolchain and downloaded modules).
+  # Behind a profile so `docker compose up` does NOT start it; `run` ignores
+  # profiles and still works.
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: build
+    command: ["go", "test", "./...", "-v"]
 
 volumes:
   mic_db_data:

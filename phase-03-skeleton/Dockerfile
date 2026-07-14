@@ -1,40 +1,23 @@
-# MIC monolith - PHP 8.2-FPM + Nginx in a single image (didactic, simple).
-FROM php:8.2-fpm-alpine
+# Warehouse BC service — multi-stage Go build.
+# (Replaces the PHP monolith image; the php-app/ copy is kept only as the
+#  extraction reference and is excluded from this build via .dockerignore.)
 
-RUN apk add --no-cache nginx supervisor curl bash \
- && docker-php-ext-install pdo pdo_mysql
+FROM golang:1.22-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+# Copy only the Go module sources (not the legacy php-app/ or database/), so
+# this build is independent of Dockerfile.php's context.
+COPY main.go ./
+COPY entities/ ./entities/
+COPY events/ ./events/
+COPY interfaces/ ./interfaces/
+RUN CGO_ENABLED=0 go build -o /out/warehouse .
 
-# nginx config
-COPY nginx.conf /etc/nginx/nginx.conf
-
-# supervisord runs both nginx + php-fpm
-RUN printf "%s\n" \
-    "[supervisord]" \
-    "nodaemon=true" \
-    "logfile=/dev/null" \
-    "logfile_maxbytes=0" \
-    "" \
-    "[program:php-fpm]" \
-    "command=php-fpm -F" \
-    "stdout_logfile=/dev/stdout" \
-    "stdout_logfile_maxbytes=0" \
-    "stderr_logfile=/dev/stderr" \
-    "stderr_logfile_maxbytes=0" \
-    "" \
-    "[program:nginx]" \
-    "command=nginx -g 'daemon off;'" \
-    "stdout_logfile=/dev/stdout" \
-    "stdout_logfile_maxbytes=0" \
-    "stderr_logfile=/dev/stderr" \
-    "stderr_logfile_maxbytes=0" \
-    > /etc/supervisord.conf
-
-# App
-WORKDIR /app
-COPY php-app/ /app/
-
-EXPOSE 80
+FROM alpine:3.20
+RUN apk add --no-cache curl
+COPY --from=build /out/warehouse /usr/local/bin/warehouse
+EXPOSE 8081
 HEALTHCHECK --interval=10s --timeout=3s --retries=10 \
-  CMD curl -fsS http://127.0.0.1/api/dashboard/kpi >/dev/null || exit 1
-
-CMD ["supervisord", "-c", "/etc/supervisord.conf"]
+  CMD curl -fsS http://127.0.0.1:8081/health >/dev/null || exit 1
+CMD ["warehouse"]

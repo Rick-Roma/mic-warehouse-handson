@@ -1,0 +1,9 @@
+# Shared build context for both Dockerfile (Go) and Dockerfile.php (PHP).
+# The Go build copies its sources explicitly; the PHP build needs php-app/ and
+# nginx.conf, so those are NOT ignored. Only exclude what no build consumes.
+database/
+openapi.yaml
+README.md
+README-IT.md
+design-decisions.md
+.git/
