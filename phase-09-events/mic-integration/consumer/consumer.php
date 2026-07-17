@@ -84,7 +84,35 @@ function mapHermesArticleToMicProjection(array $record): array
     //   article_id, currency, and the envelope metadata as source_record_id,
     //   source_record_type, source, source_subject, source_time: the audit
     //   trail that links every projected row back to its Hermes record.
-    throw new RuntimeException('TODO Phase 09 Task 2: implement Hermes article -> MIC projection mapping');
+    $data = $record['data'] ?? [];
+
+    $sku = trim((string)($data['sku'] ?? ''));
+    $name = trim((string)($data['name'] ?? ''));
+    if ($name === '') {
+        $name = $sku;
+    }
+    $description = (string)($data['description'] ?? '');
+
+    return [
+        'code'        => $sku,
+        'name'        => $name,
+        'description' => $description,
+        'amount_1'    => centsToDecimal((int)($data['price_cents'] ?? 0)),
+        'amount_2'    => 1,
+        'text_1'      => 'WAREHOUSE-BC',
+        'text_2'      => 'IVA22',
+        'status'      => 'attivo',
+        'payload_json' => json_encode([
+            'projection_kind'    => 'warehouse_article',
+            'article_id'         => (string)($data['article_id'] ?? ''),
+            'currency'           => (string)($data['currency'] ?? ''),
+            'source_record_id'   => (string)($record['id'] ?? ''),
+            'source_record_type' => (string)($record['type'] ?? ''),
+            'source'             => (string)($record['source'] ?? ''),
+            'source_subject'     => (string)($record['subject'] ?? ''),
+            'source_time'        => (string)($record['time'] ?? ''),
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+    ];
 }
 
 function upsertProjection(PDO $pdo, array $projection): void
